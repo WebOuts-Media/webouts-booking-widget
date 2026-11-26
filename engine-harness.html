@@ -14,6 +14,8 @@
        book=filming            filming only: slot -> confirm card -> one kind=filming booking, no interview step
        book=filming&p=tok      personal link: info step filled from GET /manage and skipped
        book=interview&p=tok    interview only onto the token's filming: interview slot -> kind=interview booking
+       book=filming&p=tok&qa=1 personal link with questions: answers on the booking fill the form (matched ignoring case and spacing) and are sent
+       book=filming&qa=1       no token: required questions are blank, so nothing is booked
        book=interview          no token: problem screen, nothing booked
        book=interview&p=bad    token unknown: problem screen
        book=interview&p=tok&ivexists=1   interview already booked: problem screen with Manage link
@@ -36,7 +38,7 @@ function engineStub(url,body){var e=Q.get('engine');
    if(Q.get('p')==='bad')return J({ok:false,error:'bad_token'});
    var ivx=!!Q.get('ivexists');
    return J({ok:true,manage_token:Q.get('p'),page_slug:'x',
-     filming:{id:'bk_f',status:'confirmed',start:f1,language:Q.get('lang')==='bi'?'en_es':'en',first_name:'Pre',last_name:'Filled',email:'esmoll@webouts.com',phone:'+14075550142'},
+     filming:{id:'bk_f',status:'confirmed',start:f1,language:Q.get('lang')==='bi'?'en_es':'en',first_name:'Pre',last_name:'Filled',email:'esmoll@webouts.com',phone:'+14075550142',answers:Q.get('qa')?[{question:' Any accommodations?  ',answer:'Large print'},{question:'fluent in spanish?',answer:'Yes'},{question:'Gone question',answer:'x'}]:undefined},
      interview:ivx?{id:'bk_i',status:'confirmed',start:iv}:null,
      can:{reschedule_filming:true,reschedule_interview:ivx,book_interview:!ivx}});}
  if(url.indexOf('/compat/config')>-1){window.__log.push('ENGINE_CONFIG');
@@ -46,10 +48,10 @@ function engineStub(url,body){var e=Q.get('engine');
  if(url.indexOf('/compat/engine/filming-availability')>-1){window.__log.push('ENGINE_FILMING');
    if(e==='availfail')return J({ok:false,reason:'availability_fetch_failed'});
    if(e==='availdown')return Promise.reject(new Error('net'));
-   return J({ok:true,tz:'America/New_York',event_type_uri:'engine:x:filming',custom_questions:[],bookedOutMonths:[],slots:[{start_time:f1,scheduling_url:''},{start_time:f2,scheduling_url:''}]});}
+   return J({ok:true,tz:'America/New_York',event_type_uri:'engine:x:filming',custom_questions:Q.get('qa')?[{name:'Any accommodations?',type:'text',position:0,required:true},{name:'Fluent in Spanish?\n\nNote: confirm with your team.',type:'single_select',position:1,required:true,answer_choices:['Yes','No']},{name:'Specialty',type:'string',position:2,required:false}]:[],bookedOutMonths:[],slots:[{start_time:f1,scheduling_url:''},{start_time:f2,scheduling_url:''}]});}
  if(url.indexOf('/compat/engine/scripting-availability')>-1){window.__log.push('ENGINE_SCRIPTING');
    return J({ok:true,event_type_uri:'engine:x:interview',custom_questions:[],min_days:7,slots:[{start_time:iv,scheduling_url:''}]});}
- if(url.indexOf('/compat/engine/book')>-1){window.__books++;window.__log.push('ENGINE_BOOK '+((/filming_key=([^&]+)/.exec(body)||[])[1]||(/interview_key=([^&]+)/.exec(body)||[])[1])+' kind='+((/(?:^|&)kind=([a-z]+)/.exec(body)||[])[1]||'both')+' iv='+/interview_start=/.test(body)+' tok='+/manage_token=/.test(body));
+ if(url.indexOf('/compat/engine/book')>-1){window.__books++;if(Q.get('qa'))window.__log.push('FILMING_ANSWERS '+decodeURIComponent((/filming_answers=([^&]*)/.exec(body)||[])[1]||''));window.__log.push('ENGINE_BOOK '+((/filming_key=([^&]+)/.exec(body)||[])[1]||(/interview_key=([^&]+)/.exec(body)||[])[1])+' kind='+((/(?:^|&)kind=([a-z]+)/.exec(body)||[])[1]||'both')+' iv='+/interview_start=/.test(body)+' tok='+/manage_token=/.test(body));
    window.__idems.push((/idem_key=([^&]+)/.exec(body)||[])[1]);
    if(e==='bookfail')return Promise.reject(new Error('net'));
    if(e==='bookretry'&&window.__books===1)return Promise.reject(new Error('net'));

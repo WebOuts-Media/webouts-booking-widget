@@ -488,6 +488,21 @@
     var pendingRestoreScripting = null; // earlier interview pick to restore after a filming change
     var pendingScriptingNotice = null;  // one-shot message shown above the interview picker
     var savedAnswers = {};              // 'kind|question' -> last entered value (survives re-renders)
+    // Personal link: the answers on the provider's existing booking, so the
+    // questions come filled in. Matched on the question text, ignoring case and
+    // spacing (stored labels can carry a leading space). A question that has
+    // since gained or lost a note under it still matches on its first line.
+    function normQ(t) { return String(t || '').replace(/\s+/g, ' ').trim().toLowerCase(); }
+    function firstLine(t) { return normQ(String(t || '').trim().split('\n')[0]); }
+    function personalAnswer(kind, name) {
+      var b = personal && (kind === 'filming' ? personal.filming : personal.interview);
+      var list = (b && b.answers) || [];
+      var i, want = normQ(name);
+      for (i = 0; i < list.length; i++) { if (normQ(list[i].question) === want) return String(list[i].answer || ''); }
+      want = firstLine(name);
+      for (i = 0; i < list.length; i++) { if (firstLine(list[i].question) === want) return String(list[i].answer || ''); }
+      return '';
+    }
     var savedGuests = [];               // guest emails (optional) added to BOTH invites; collected on the info form
     var guestsForm = null;              // the injected guests field on step 0; { el, collect }
     var bookingInProgress = false;      // true while the two-booking sequence is in flight
@@ -671,6 +686,7 @@
 
     function buildQuestionField(q, kind) {
       var key = kind + '|' + q.name;
+      if (savedAnswers[key] === undefined) { var prior = personalAnswer(kind, q.name); if (prior) savedAnswers[key] = prior; }
       var wrap = document.createElement('div');
       wrap.className = 'wo-q';
       var lab = document.createElement('label');
