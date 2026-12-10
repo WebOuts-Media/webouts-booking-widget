@@ -26,6 +26,7 @@
        mc=invalid   month_link invalid: "This link isn't valid"
        mc=noslots   availability has no slots: "All January filming times are taken"
        mc=booked    book answers 409 already_booked
+       mc=notonfile book answers 409 not_on_file once: back to the info step with the email message, time kept; Continue returns to confirm; second book succeeds
        mc=notinmonth book answers 409 not_in_month once, then books (times refresh like slot_taken)
        mc=linkclosed availability answers ok:false reason:link_closed
      Every engine case must open zero Calendly iframes and never call wo-create-booking.
@@ -68,6 +69,7 @@ function engineStub(url,body){var e=Q.get('engine');
  if(url.indexOf('/compat/engine/book')>-1){window.__books++;if(Q.get('qa'))window.__log.push('FILMING_ANSWERS '+decodeURIComponent((/filming_answers=([^&]*)/.exec(body)||[])[1]||''));window.__log.push('ENGINE_BOOK '+((/filming_key=([^&]+)/.exec(body)||[])[1]||(/interview_key=([^&]+)/.exec(body)||[])[1])+' kind='+((/(?:^|&)kind=([a-z]+)/.exec(body)||[])[1]||'both')+' iv='+/interview_start=/.test(body)+' tok='+/manage_token=/.test(body));
    if(Q.get('m'))window.__log.push('BOOK_M '+(/month_token=([^&]*)/.exec(body)||[])[1]+' kind='+(/(?:^|&)kind=([a-z]+)/.exec(body)||[])[1]);
    if(Q.get('mc')==='booked'){window.__books--;return J({ok:false,error:'already_booked'});}
+   if(Q.get('mc')==='notonfile'&&window.__books===1)return J({ok:false,error:'not_on_file'});
    if(Q.get('mc')==='notinmonth'&&window.__books===1)return J({ok:false,error:'not_in_month'});
    window.__idems.push((/idem_key=([^&]+)/.exec(body)||[])[1]);
    if(e==='bookfail')return Promise.reject(new Error('net'));
@@ -128,6 +130,7 @@ window.addEventListener('load',function(){setTimeout(function(){
   waitFor('#wo-cal-2 .wo-slot-btn',function(b2){b2.click();waitFor('.wo-confirm-btn',function(c){c.click();setTimeout(finish,4000);});});
   return;
  }
+ if(Q.get('mc')==='notonfile'){waitFor('#wo-cal-1 .wo-slot-btn',function(b){b.click();waitFor('.wo-confirm-btn',function(c){c.click();setTimeout(function(){window.__log.push('AFTER_ERR step0='+vis('wo-step-0')+' err='+document.getElementById('wo-error').textContent+' timeKept='+!!document.querySelector('.wo-confirm-btn'));document.getElementById('wo_email').value='fixed@webouts.com';document.getElementById('wo-continue').click();setTimeout(function(){window.__log.push('CONFIRM_BACK='+vis('wo-step-2'));var c2=document.querySelector('.wo-confirm-btn');if(c2)c2.click();setTimeout(finish,3000);},1500);},2000);});});return;}
  if(Q.get('stop')==='pick'){waitFor('#wo-cal-1 .wo-slot-btn',function(){});return;}
  if(Q.get('mc')==='closed'||Q.get('mc')==='invalid'){setTimeout(finish,1500);return;}
  if(Q.get('mc')==='noslots'||Q.get('mc')==='linkclosed'){setTimeout(finish,3500);return;}

@@ -26,6 +26,7 @@
     // config, availability and book requests.
     var MONTH_TOKEN = (function () { var m = /[?&]m=([a-z0-9]{20})(?:&|$)/.exec(location.search || ''); return m ? m[1] : ''; })();
     var monthLink = null;      // month_link from the config answer: { month, label, notice_days, closed } | { invalid }
+    var monthKeepTime = false; // not_on_file: back to the info step with the chosen time kept
     var monthBlocked = false;  // closed or invalid link: the booking flow is never shown
     var BOOK_MODE = MONTH_TOKEN ? 'filming' : (function () { var m = /[?&]book=(filming|interview)(?:&|$)/.exec(location.search || ''); return m ? m[1] : 'both'; })();
     var PERSONAL_TOKEN = (function () { var m = /[?&]p=([A-Za-z0-9_.-]+)/.exec(location.search || ''); return m ? m[1] : ''; })();
@@ -1738,6 +1739,21 @@
                 scrollToWizard();
                 return;
               }
+              if (MONTH_TOKEN && res && res.error === 'not_on_file') {
+                // Nothing booked, the time is still theirs: back to the info
+                // step to fix the email, then Continue returns to this confirm.
+                settleIdem();
+                bookingInProgress = false;
+                unloadGuardOn = false;
+                monthKeepTime = true;
+                show('wo-step-0');
+                var e0 = document.getElementById('wo-error');
+                if (e0) e0.textContent = 'We couldn\u2019t find you in our system. Please double-check that you used the same email address as when you first signed up.';
+                var em0 = document.getElementById('wo_email');
+                if (em0) { em0.classList.add('wo-invalid'); try { em0.focus(); } catch (x) {} }
+                scrollToWizard();
+                return;
+              }
               if (MONTH_TOKEN && res && (res.error === 'already_booked' || res.error === 'link_closed' || res.error === 'bad_link' || res.error === 'filming_only_link')) {
                 settleIdem();
                 reEnable(res.error === 'already_booked'
@@ -2176,6 +2192,14 @@
         loadInterviewStep();
         return;
       }
+      if (monthKeepTime && selectedFilming && filmingState && filmingState.baseUrl === selectedFilmingUrl()) {
+        monthKeepTime = false;
+        show('wo-step-2');
+        renderCombinedConfirm();
+        scrollToWizard();
+        return;
+      }
+      monthKeepTime = false;
       show('wo-step-1-splash');
       restartLoadbar('wo-step-1-splash');
       loadFilmingStep();
