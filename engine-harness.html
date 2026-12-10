@@ -19,6 +19,15 @@
        book=interview          no token: problem screen, nothing booked
        book=interview&p=bad    token unknown: problem screen
        book=interview&p=tok&ivexists=1   interview already booked: problem screen with Manage link
+     Monthly filming links (v1.10.0): m=<20 chars>, with mc=live|closed|invalid|noslots|booked|notinmonth|linkclosed
+       mc=live&stop=pick  stops on the time picker (for screenshots)
+       mc=live      month_link live: filming-only, month_token on config/availability/book, no questions, email note
+       mc=closed    month_link closed: "This link has closed", no booking flow
+       mc=invalid   month_link invalid: "This link isn't valid"
+       mc=noslots   availability has no slots: "All January filming times are taken"
+       mc=booked    book answers 409 already_booked
+       mc=notinmonth book answers 409 not_in_month once, then books (times refresh like slot_taken)
+       mc=linkclosed availability answers ok:false reason:link_closed
      Every engine case must open zero Calendly iframes and never call wo-create-booking.
      Run: chrome --headless=new --virtual-time-budget=30000 --dump-dom http://localhost:PORT/engine-harness.html?engine=ok --><body>
 <script>
@@ -44,14 +53,22 @@ function engineStub(url,body){var e=Q.get('engine');
  if(url.indexOf('/compat/config')>-1){window.__log.push('ENGINE_CONFIG');
    if(e==='down')return new Promise(function(){});           // never answers
    if(e==='notmoved')return J({ok:true,provider:'calendly',slug:'x'});
-   return J({ok:true,provider:'engine',slug:'x',filming:'engine:x:filming',bilingual:'',scripting:'engine:x:interview'});}
+   var ML=Q.get('m')?(Q.get('mc')==='closed'?{month:'2027-01',label:'January 2027',closed:true}:Q.get('mc')==='invalid'?{invalid:true}:{month:'2027-01',label:'January 2027',notice_days:7,closed:false}):undefined;
+   window.__log.push('CONFIG_M '+(/[?&]m=([^&]*)/.exec(url)||[])[1]);
+   return J({ok:true,provider:'engine',slug:'x',filming:'engine:x:filming',bilingual:Q.get('bi')?'engine:x:filming-bi':'',scripting:'engine:x:interview',month_link:ML});}
  if(url.indexOf('/compat/engine/filming-availability')>-1){window.__log.push('ENGINE_FILMING');
+   if(Q.get('m'))window.__log.push('FILM_M '+(/month_token=([^&]*)/.exec(body)||[])[1]);
+   if(Q.get('mc')==='linkclosed')return J({ok:false,reason:'link_closed'});
+   if(Q.get('mc')==='noslots')return J({ok:true,tz:'America/New_York',event_type_uri:'engine:x:filming',custom_questions:[],slots:[]});
    if(e==='availfail')return J({ok:false,reason:'availability_fetch_failed'});
    if(e==='availdown')return Promise.reject(new Error('net'));
    return J({ok:true,tz:'America/New_York',event_type_uri:'engine:x:filming',custom_questions:Q.get('qa')?[{name:'Any accommodations?',type:'text',position:0,required:true},{name:'Fluent in Spanish?\n\nNote: confirm with your team.',type:'single_select',position:1,required:true,answer_choices:['Yes','No']},{name:'Specialty',type:'string',position:2,required:false}]:[],bookedOutMonths:[],slots:[{start_time:f1,scheduling_url:''},{start_time:f2,scheduling_url:''}]});}
  if(url.indexOf('/compat/engine/scripting-availability')>-1){window.__log.push('ENGINE_SCRIPTING');
    return J({ok:true,event_type_uri:'engine:x:interview',custom_questions:[],min_days:7,slots:[{start_time:iv,scheduling_url:''}]});}
  if(url.indexOf('/compat/engine/book')>-1){window.__books++;if(Q.get('qa'))window.__log.push('FILMING_ANSWERS '+decodeURIComponent((/filming_answers=([^&]*)/.exec(body)||[])[1]||''));window.__log.push('ENGINE_BOOK '+((/filming_key=([^&]+)/.exec(body)||[])[1]||(/interview_key=([^&]+)/.exec(body)||[])[1])+' kind='+((/(?:^|&)kind=([a-z]+)/.exec(body)||[])[1]||'both')+' iv='+/interview_start=/.test(body)+' tok='+/manage_token=/.test(body));
+   if(Q.get('m'))window.__log.push('BOOK_M '+(/month_token=([^&]*)/.exec(body)||[])[1]+' kind='+(/(?:^|&)kind=([a-z]+)/.exec(body)||[])[1]);
+   if(Q.get('mc')==='booked'){window.__books--;return J({ok:false,error:'already_booked'});}
+   if(Q.get('mc')==='notinmonth'&&window.__books===1)return J({ok:false,error:'not_in_month'});
    window.__idems.push((/idem_key=([^&]+)/.exec(body)||[])[1]);
    if(e==='bookfail')return Promise.reject(new Error('net'));
    if(e==='bookretry'&&window.__books===1)return Promise.reject(new Error('net'));
@@ -93,11 +110,14 @@ function finish(){var r=document.createElement('pre');r.id='RESULT';
   confirmRows:Array.prototype.map.call(document.querySelectorAll('.wo-confirm-row-label'),function(e){return e.textContent}),
   recap:Array.prototype.map.call(document.querySelectorAll('.wo-recap-label'),function(e){return e.textContent}),
   recapNext:(document.querySelector('.wo-recap-next')||{}).textContent||'',
+  monthNote:(document.querySelector('.wo-month-note')||{}).textContent||'',
+  monthMsg:(document.querySelector('.wo-slots-msg')||{innerText:''}).innerText,
+  subLines:Array.prototype.map.call(document.querySelectorAll('p'),function(e){return e.textContent}).filter(function(t){return /filming time|bookings? ?:/i.test(t)}),
   problem:(document.querySelector('#wo-step-0 .wo-slots-msg h3')||{}).textContent||'',
   manageLink:(document.querySelector('#wo-step-0 .wo-slots-msg a.wo-confirm-btn')||{}).href||'',
   prefill:(function(){var g=function(id){var e=document.getElementById(id);return e?e.value:null};var l2=document.getElementById('l2');return {first:g('wo_first_name'),last:g('wo_last_name'),email:g('wo_email'),phone:g('wo_phone'),cc:g('wo_country'),bi:l2?l2.checked:null}})()});document.body.appendChild(r);}
 window.addEventListener('load',function(){setTimeout(function(){
- var mode=Q.get('book')||'both';
+ var mode=Q.get('m')?'filming':(Q.get('book')||'both');
  if(!Q.get('p')&&document.getElementById('wo_first_name')){
   document.getElementById('wo_first_name').value='Test';document.getElementById('wo_last_name').value='Provider';
   document.getElementById('wo_email').value='esmoll@webouts.com';document.getElementById('wo_phone').value='4075550142';
@@ -108,6 +128,9 @@ window.addEventListener('load',function(){setTimeout(function(){
   waitFor('#wo-cal-2 .wo-slot-btn',function(b2){b2.click();waitFor('.wo-confirm-btn',function(c){c.click();setTimeout(finish,4000);});});
   return;
  }
+ if(Q.get('stop')==='pick'){waitFor('#wo-cal-1 .wo-slot-btn',function(){});return;}
+ if(Q.get('mc')==='closed'||Q.get('mc')==='invalid'){setTimeout(finish,1500);return;}
+ if(Q.get('mc')==='noslots'||Q.get('mc')==='linkclosed'){setTimeout(finish,3500);return;}
  if(mode==='filming'){
   waitFor('#wo-cal-1 .wo-slot-btn',function(b){b.click();waitFor('.wo-confirm-btn',function(c){c.click();setTimeout(finish,4000);});});
   return;

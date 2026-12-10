@@ -21,7 +21,13 @@
     // books the script interview onto the provider's own filming booking.
     // p=<token> on any mode is the personal link: the info step is filled in
     // from the booking behind the token. Anything else is the full flow.
-    var BOOK_MODE = (function () { var m = /[?&]book=(filming|interview)(?:&|$)/.exec(location.search || ''); return m ? m[1] : 'both'; })();
+    // Monthly filming link (v1.10.0): ?m=<20-char token> is one shared link for
+    // one month's filming days. It forces filming-only and rides along on the
+    // config, availability and book requests.
+    var MONTH_TOKEN = (function () { var m = /[?&]m=([a-z0-9]{20})(?:&|$)/.exec(location.search || ''); return m ? m[1] : ''; })();
+    var monthLink = null;      // month_link from the config answer: { month, label, notice_days, closed } | { invalid }
+    var monthBlocked = false;  // closed or invalid link: the booking flow is never shown
+    var BOOK_MODE = MONTH_TOKEN ? 'filming' : (function () { var m = /[?&]book=(filming|interview)(?:&|$)/.exec(location.search || ''); return m ? m[1] : 'both'; })();
     var PERSONAL_TOKEN = (function () { var m = /[?&]p=([A-Za-z0-9_.-]+)/.exec(location.search || ''); return m ? m[1] : ''; })();
     var personal = null;   // GET /manage answer for PERSONAL_TOKEN: { filming, interview, can, ... }
     var MANAGE_BASE = 'https://app.webouts.com/book/';
@@ -80,7 +86,7 @@
       // { state: 'engine', d } | { state: 'calendly' } (the engine answered: not moved)
       // | { state: 'none' } (no usable answer within 4 s).
       var timeout = new Promise(function (resolve) { setTimeout(function () { resolve({ state: 'none' }); }, 4000); });
-      var ask = fetch(ENGINE_API + '/compat/config?slug=' + encodeURIComponent(pageSlug))
+      var ask = fetch(ENGINE_API + '/compat/config?slug=' + encodeURIComponent(pageSlug) + (MONTH_TOKEN ? '&m=' + MONTH_TOKEN : ''))
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (d) {
           if (d && d.ok && d.provider === 'engine' && d.filming && (d.scripting || d.oneoff)) return { state: 'engine', d: d };
@@ -96,6 +102,10 @@
     function useEngine(d) {
       ENGINE_MODE = true;
       ONEOFF = d.oneoff || null;
+      if (MONTH_TOKEN) {
+        monthLink = d.month_link || { invalid: true };
+        monthBlocked = !!(monthLink.invalid || monthLink.closed);
+      }
       CAL_1_URL = d.filming;
       CAL_2_URL = d.scripting;
       CAL_1_BI_URL = d.bilingual || '';
@@ -1047,6 +1057,7 @@
       var DAY = 86400000;
       var reqs = [0].map(function (off) {
         var p = 'booking_url=' + encodeURIComponent(baseUrl) + '&days=300';
+        if (MONTH_TOKEN) p += '&month_token=' + encodeURIComponent(MONTH_TOKEN);
         if (off) p += '&start=' + encodeURIComponent(new Date(Date.now() + off * DAY).toISOString());
         return postForm(WEBHOOK_FILMING, p);
       });
@@ -1056,6 +1067,8 @@
           var fetchFailed = parts.some(function (d) {
             return d && d.ok === false && d.reason === 'availability_fetch_failed';
           });
+          var linkBad = MONTH_TOKEN ? parts.filter(function (d) { return d && d.ok === false && (d.reason === 'link_closed' || d.reason === 'bad_link'); })[0] : null;
+          if (linkBad) return { ok: false, reason: linkBad.reason };
           return fetchFailed ? { ok: false, reason: 'availability_fetch_failed' } : { ok: false };
         }
         var seen = {};
@@ -1088,6 +1101,7 @@
 
     function warmFilming() {
       if (BOOK_MODE === 'interview') return;   // filming is already booked
+      if (monthBlocked) return;
       var url = selectedFilmingUrl();
       if (!url) return;
       var entry = filmingPrefetch[url];
@@ -1124,7 +1138,9 @@
             if (settled) return; settled = true; clearTimeout(timer);
             if (!res.ok) {
               show('wo-step-1');
-              if (res.reason === 'availability_fetch_failed') {
+              if (MONTH_TOKEN && (res.reason === 'link_closed' || res.reason === 'bad_link')) {
+                renderMonthMsg(document.getElementById('wo-cal-1'), res.reason === 'link_closed' ? 'closed' : 'invalid');
+              } else if (res.reason === 'availability_fetch_failed') {
                 renderFetchFailed('wo-cal-1', retryFilmingLoad);
               } else {
                 initCal1();
@@ -1171,7 +1187,28 @@
       return months;
     }
 
+    // Month-link problem screens, in the existing slots-message style.
+    function monthName() { return (monthLink && monthLink.label ? String(monthLink.label).split(' ')[0] : '') || 'this month\u2019s'; }
+    function monthMsgText(kind) {
+      if (kind === 'closed') return ['This link has closed', 'Contact WebOuts for a new link.'];
+      if (kind === 'invalid') return ['This link isn\u2019t valid', 'Contact WebOuts for a new link.'];
+      if (kind === 'booked') return ['You already have a filming session booked', 'Use the link in your confirmation email to change it.'];
+      return ['No times left', 'All ' + monthName() + ' filming times are taken. Contact WebOuts and we\u2019ll find you another time.'];
+    }
+    function renderMonthMsg(host, kind) {
+      var t = monthMsgText(kind);
+      host.classList.remove('expanded');
+      host.style.height = 'auto';
+      host.innerHTML = '<div class="wo-slots-msg"><h3></h3><p></p>' +
+        '<p class="wo-slots-contact">Contact Cam Kubasta at <a href="tel:+19202145227">(920) 214-5227</a> or ' +
+        '<a href="mailto:ckubasta@webouts.com">ckubasta@webouts.com</a>.</p></div>';
+      host.querySelector('h3').textContent = t[0];
+      host.querySelector('p').textContent = t[1];
+      applyFade(host);
+    }
+
     function renderFilmingPicker() {
+      if (!filmingState.slots.length && MONTH_TOKEN) { renderMonthMsg(document.getElementById('wo-cal-1'), 'full'); return; }
       if (!filmingState.slots.length) { renderNoSlots('wo-cal-1', null, true); return; }
       filmingState.months = buildFilmingMonths();
       if (filmingState.months.length <= 1) {
@@ -1679,7 +1716,8 @@
             ? 'kind=filming' +
               '&filming_key=' + encodeURIComponent(filmingMeta.event_type_uri) +
               '&filming_start=' + encodeURIComponent(fSlot.start_time) +
-              '&filming_answers=' + encodeURIComponent(JSON.stringify(fCol.answers)) + who
+              '&filming_answers=' + encodeURIComponent(JSON.stringify(fCol.answers)) +
+              (MONTH_TOKEN ? '&month_token=' + encodeURIComponent(MONTH_TOKEN) : '') + who
             : 'filming_key=' + encodeURIComponent(filmingMeta.event_type_uri) +
               '&filming_start=' + encodeURIComponent(fSlot.start_time) +
               '&interview_start=' + encodeURIComponent(sSlot.start_time) +
@@ -1698,6 +1736,17 @@
                 renderRecap();
                 show('wo-all-done');
                 scrollToWizard();
+                return;
+              }
+              if (MONTH_TOKEN && res && (res.error === 'already_booked' || res.error === 'link_closed' || res.error === 'bad_link' || res.error === 'filming_only_link')) {
+                settleIdem();
+                reEnable(res.error === 'already_booked'
+                  ? 'You already have a filming session booked. Use the link in your confirmation email to change it.'
+                  : res.error === 'filming_only_link'
+                  ? 'This link books filming only. Contact WebOuts for help.'
+                  : res.error === 'link_closed'
+                  ? 'This link has closed. Contact WebOuts for a new link.'
+                  : 'This link isn\u2019t valid. Contact WebOuts for a new link.');
                 return;
               }
               if (res && res.error === 'bad_link') {
@@ -1739,7 +1788,7 @@
                 loadInterviewStep();
                 return;
               }
-              if (res && res.slot_taken) {
+              if (res && (res.slot_taken || (MONTH_TOKEN && res.error === 'not_in_month'))) {
                 err.textContent = 'Your filming time was just taken — refreshing the latest openings…';
                 setTimeout(function () {
                   bookingInProgress = false;
@@ -2023,6 +2072,8 @@
         '<div class="wo-recap"></div>' +
         '<p class="wo-recap-next">' + (ONEOFF
           ? 'A calendar invite is on its way to your inbox.'
+          : MONTH_TOKEN
+          ? 'A calendar invite is on its way to your inbox. Use the link in your confirmation email to make changes.'
           : BOOK_MODE === 'filming'
           ? 'A calendar invite is on its way to your inbox. Everything locks in one week before filming.'
           : BOOK_MODE === 'interview'
@@ -2155,6 +2206,29 @@
     // the resolved config so it warms the right calendar — and so a page with
     // no hidden inputs has a URL to warm at all.
     configReady.then(warmFilming);
+
+    // Monthly filming link: closed or invalid stops at the problem screen;
+    // a live one names the month in the heading, intro line and info step.
+    configReady.then(function () {
+      if (!MONTH_TOKEN || !monthLink) return;
+      if (monthBlocked) {
+        var t = monthMsgText(monthLink.closed ? 'closed' : 'invalid');
+        renderModeProblem(t[0], t[1]);
+        return;
+      }
+      var mn = monthName();
+      retext(document.body, /^\s*book your filming\s*$/i, 'Book Your ' + mn + ' Filming');
+      retext(document.body, /one simple booking: pick your filming time/i,
+        'Pick a ' + mn + ' filming time, then confirm. Your script is already done, so there are no questions.');
+      var s0 = document.getElementById('wo-step-0');
+      var sub = s0 && s0.querySelector('.wo-form-subtitle');
+      if (sub && !s0.querySelector('.wo-month-note')) {
+        var note = document.createElement('p');
+        note.className = 'wo-form-subtitle wo-month-note';
+        note.textContent = 'Please use the email address you used when you first signed up.';
+        sub.parentNode.insertBefore(note, sub.nextSibling);
+      }
+    });
 
     // ---- Personal link (p=<token>) and the interview-only mode ----
     // The token is the provider's own manage token; GET /manage answers with
