@@ -21,10 +21,11 @@
     // books the script interview onto the provider's own filming booking.
     // p=<token> on any mode is the personal link: the info step is filled in
     // from the booking behind the token. Anything else is the full flow.
-    // Monthly filming link (v1.10.0): ?m=<20-char token> is one shared link for
+    // Monthly filming link (v1.10.0): ?ml=<20-char token> is one shared link for
     // one month's filming days. It forces filming-only and rides along on the
-    // config, availability and book requests.
-    var MONTH_TOKEN = (function () { var m = /[?&]m=([a-z0-9]{20})(?:&|$)/.exec(location.search || ''); return m ? m[1] : ''; })();
+    // config, availability and book requests. ml, not m: WordPress reads ?m=
+    // as a month archive and 404s the page.
+    var MONTH_TOKEN = (function () { var m = /[?&]ml?=([a-z0-9]{20})(?:&|$)/.exec(location.search || ''); return m ? m[1] : ''; })();
     var monthLink = null;      // month_link from the config answer: { month, label, notice_days, closed } | { invalid }
     var monthKeepTime = false; // not_on_file: back to the info step with the chosen time kept
     var monthBlocked = false;  // closed or invalid link: the booking flow is never shown
